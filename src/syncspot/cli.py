@@ -106,10 +106,17 @@ def run(argv: list[str]) -> int:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if not argv or argv[0] in ("-h", "--help"):
-        print(USAGE)
+        print(USAGE + "\n\nAlso: syncspot compare before.py after.py  (measured speedup of a fix; --help for more)")
         return 0
     if argv[0] == "run":
         return run(argv[1:])
+    if argv[0] == "compare":
+        from .compare import USAGE as CU, run as compare_run
+
+        if len(argv) == 1 or argv[1] in ("-h", "--help"):
+            print(CU)
+            return 0
+        return compare_run(argv[1:])
     if argv[0] in ("--version", "version"):
         from . import __version__
         print(__version__)
