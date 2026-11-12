@@ -126,7 +126,9 @@ class Report:
         n_lines = len({s.where() for s in self.sites})
         frac = self.saving_ms / max(1e-9, self.step_ms)
         L.append(f"  {self.syncs_per_step:.1f} syncs per step at {n_lines} line(s); removing them could save "
-                 f"about {self.saving_ms:.1f} ms per step ({frac:.0%})")
+                 f"up to {self.saving_ms:.1f} ms per step ({frac:.0%})")
+        L.append("  (an upper bound: the profiler slows each step, which makes syncs look costlier; "
+                 "time the fix to know)")
         if frac < 0.03 and self.gpu_busy < 0.8:
             L.append(f"  the GPU is idle {1 - self.gpu_busy:.0%} of the time, but syncs explain little of it: the "
                      "loop is limited by Python, launch overhead or data loading")
@@ -135,7 +137,7 @@ class Report:
         major = self.major
         for i, s in enumerate(major, 1):
             L.append("")
-            L.append(f"[{i}] about {s.saving_ms:.1f} ms/step ({s.fraction:.0%})   {s.where()}")
+            L.append(f"[{i}] up to {s.saving_ms:.1f} ms/step ({s.fraction:.0%})   {s.where()}")
             if s.user and s.user.code:
                 L.append(f"      {s.user.code}")
             if s.lib:
@@ -152,6 +154,6 @@ class Report:
             L.append("small or expected (no need to act):")
             for s in rest:
                 tag = " [part of a torch feature]" if s.level == "expected" else ""
-                L.append(f"  {s.where()}  {s.title}, {_times(s.per_step)}, about {s.saving_ms:.2f} ms/step "
+                L.append(f"  {s.where()}  {s.title}, {_times(s.per_step)}, up to {s.saving_ms:.2f} ms/step "
                          f"({s.fraction:.1%}){tag}")
         return "\n".join(L)
