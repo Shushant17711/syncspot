@@ -15,7 +15,7 @@ USAGE = """syncspot run [--warmup N] [--steps N] [--plain-steps N] [--keep-going
 Runs your training script, skips N warm-up optimizer steps (default 3), measures the next
 N steps (default 10) with the PyTorch profiler, then times at least N more steps (--plain-steps,
 default 20, and at least 1 s) without it, prints every line that made the GPU wait for Python, and stops
-the script. Edit the script and run again to see the measured change in step time. Exit code: 0 no syncs worth fixing, 1 syncs found."""
+the script. Edit the script and run again to see the measured change in step time. Exit code: 0 no syncs worth fixing, 1 syncs found, 2 no GPU."""
 
 
 def _parse(argv: list[str]):
@@ -63,6 +63,12 @@ def _remember(target: str, summary: dict) -> None:
 
 def run(argv: list[str]) -> int:
     a = _parse(argv)
+    import torch
+
+    if not torch.cuda.is_available():
+        print("syncspot: no CUDA GPU found (torch.cuda.is_available() is False). GPU->CPU syncs only "
+              "happen on a GPU, so there is nothing to measure.", file=sys.stderr)
+        return 2
     s = Session(warmup=a.warmup, steps=a.steps, stop_at_limit=not a.keep_going, auto_steps=True,
                 plain_steps=a.plain_steps)
     old_argv = sys.argv[:]

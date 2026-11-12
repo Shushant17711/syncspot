@@ -1,0 +1,31 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# GitHub's runners have no GPU: the GPU tests skip themselves and the CLI, report and
+# packaging checks run. The full suite and the benchmark are run by hand on a CUDA machine.
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -e ".[test]"
+      - name: Tests (CPU)
+        run: pytest -q tests -rs
+      - name: Build
+        run: |
+          pip install build
+          python -m build
