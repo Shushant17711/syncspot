@@ -22,7 +22,7 @@ def _has(chain, *names) -> bool:
     return any(n in chain for n in names)
 
 
-def classify(op, chain, memcpy, hit, calls) -> Info:
+def classify(op, chain, memcpy, hit, calls, scalar_copy: bool = False) -> Info:
     code = (hit.user.code if hit and hit.user else "") or ""
     tf = hit.torch_fn if hit else None
     tfile, tfunc = tf if tf else ("", "")
@@ -89,6 +89,16 @@ def classify(op, chain, memcpy, hit, calls) -> Info:
         return Info("compare-bool", "torch.allclose / torch.equal",
                     f"they return a Python bool, so {_WAIT}.",
                     "keep the check off the hot path (every N steps), or keep the result as a tensor")
+    if re.search(r"\b(torch\.)?(tensor|as_tensor)\(", code) and (h2d or _has(chain, "aten::item", "aten::_local_scalar_dense")):
+        return Info("tensor-from-python", "building a GPU tensor from Python numbers or a list",
+                    f"torch.tensor(..., device='cuda') copies from normal CPU memory and waits for the copy, and "
+                    f"every GPU value in the list is read back first, so {_WAIT}.",
+                    "create it once before the loop, or build it on the GPU (torch.full, torch.arange, "
+                    "torch.stack of GPU tensors)")
+    if h2d and scalar_copy and _has(chain, "aten::index_put_", "aten::index_put", "aten::_index_put_impl_"):
+        return Info("scalar-assign", "assigning a Python number through a GPU index: x[idx] = 1.0",
+                    f"the number is first copied to the GPU from normal memory, and that copy waits, so {_WAIT}.",
+                    "x.index_fill_(0, idx, 1.0), or assign a GPU value: x[idx] = torch.ones((), device=x.device)")
     if h2d:
         pinned = all("Pinned" in m for m in h2d)
         if re.search(r"\b(torch\.)?(tensor|as_tensor|Tensor|from_numpy)\(", code):
@@ -113,6 +123,12 @@ def classify(op, chain, memcpy, hit, calls) -> Info:
         return Info("python-bool", "Python `if`/`while`/`assert`/`and` on a GPU tensor",
                     f"Python needs a real True/False, so {_WAIT}.",
                     "keep the decision on the GPU (torch.where, multiply by a mask), or check it every N steps")
+    if (_has(chain, "aten::item", "aten::_local_scalar_dense") and not tf and ".item()" not in code
+            and re.search(r"\b(arange|zeros|ones|empty|full|randn|rand|randint|linspace|range|repeat|expand|view|reshape)\(", code)):
+        return Info("size-from-gpu", "a size or length taken from a GPU value",
+                    f"a shape must be a Python number, so torch reads the GPU value first, and {_WAIT}.",
+                    "take the size from shapes the CPU already knows (x.shape[1], len(batch)), or use a fixed "
+                    "maximum size and a mask")
     if _has(chain, "aten::item", "aten::_local_scalar_dense"):
         if ".item()" in code:
             if re.search(r"\+=|append\(|(?<![.\w])sum\(", code):

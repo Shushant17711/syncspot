@@ -128,6 +128,20 @@ def c_empty_cache(x):
     torch.cuda.empty_cache()  # <-
 
 
+@_setup(x=lambda: torch.randn(1000, device=D), idx=lambda: torch.tensor([1, 2, 3], device=D))
+def c_scalar_assign(x, idx):
+    x[idx] = 1.0  # <-
+
+
+def c_size_from_gpu(x):
+    n = (x > 0).sum()
+    return torch.arange(n, device=D)  # <-
+
+
+def c_tensor_from_gpu_list(x):
+    return torch.tensor([x[0], x[1]], device=D)  # <-
+
+
 @_setup(cpu=lambda: torch.randn(1000))
 def c_pageable_h2d(cpu):
     return cpu.to(D)  # <-
@@ -156,6 +170,8 @@ CASES = [
     (c_unique, "unique"), (c_bincount, "bincount"), (c_repeat_interleave, "repeat-interleave"),
     (c_tensor_from_list, "tensor-from-python"), (c_cpu_index, "cpu-index"), (c_allclose, "compare-bool"),
     (c_synchronize, "synchronize"), (c_empty_cache, "empty-cache"),
+    (c_scalar_assign, "scalar-assign"), (c_size_from_gpu, "size-from-gpu"),
+    (c_tensor_from_gpu_list, "tensor-from-python"),
     (c_pageable_h2d, "pageable-h2d"), (c_blocking_h2d, "blocking-h2d"), (c_clip_grad, "clip-grad-check"),
 ]
 
@@ -178,7 +194,7 @@ def test_finds_sync_at_line(fn, kind):
     here = [s for s in rep.sites if s.user and s.user.file == __file__ and s.user.line == line]
     assert here, f"nothing reported at line {line}; got {found}"
     assert here[0].kind == kind, f"line {line}: expected {kind}, got {here[0].kind}"
-    assert here[0].count == 3, f"expected 3 syncs (one per step), got {here[0].count}"
+    assert here[0].count >= 3 and here[0].count % 3 == 0, f"expected the same syncs every step, got {here[0].count}"
     assert here[0].fix
 
 
@@ -195,6 +211,15 @@ def n_where(x):
 def n_mask_assign_number(x):
     x[x > 2] = 0.0
     return x
+
+
+@_setup(x=lambda: torch.randn(1000, device=D), idx=lambda: torch.tensor([1, 2, 3], device=D))
+def n_index_fill(x, idx):
+    return x.index_fill_(0, idx, 1.0)
+
+
+def n_stack(x):
+    return torch.stack([x[0], x[1]])
 
 
 def n_masked_fill(x):
@@ -224,7 +249,7 @@ def n_clip_grad(p):
     torch.nn.utils.clip_grad_norm_([p], 1.0)
 
 
-QUIET = [n_item_on_gpu, n_where, n_mask_assign_number, n_masked_fill, n_repeat_interleave_sized, n_pinned_non_blocking,
+QUIET = [n_item_on_gpu, n_where, n_index_fill, n_stack, n_mask_assign_number, n_masked_fill, n_repeat_interleave_sized, n_pinned_non_blocking,
          n_gpu_index, n_max, n_clip_grad]
 
 

@@ -19,7 +19,10 @@ SYNC_CALLS = {
 }
 # calls the debug mode warns about (c10::cuda::stream_synchronize / memcpy_and_sync)
 WARNED_CALLS = {"cudaStreamSynchronize", "cuStreamSynchronize"}
-NOISE_NS = 100_000  # unexplained syncs shorter than 0.1 ms are allocator noise
+NOISE_NS = 100_000
+_COPY_OPS = {"aten::to", "aten::_to_copy", "aten::copy_"}
+# kinds that only say "a value was read"; a more specific kind seen at the same line wins
+_GENERIC = {"item", "python-number", "other"}  # unexplained syncs shorter than 0.1 ms are allocator noise
 
 
 @dataclass
@@ -30,6 +33,7 @@ class _Ev:
     t0: int
     t1: int
     corr: int
+    shape0: list | None = None  # shape of the first input (copy ops only)
 
 
 @dataclass
@@ -44,6 +48,7 @@ class Instance:
     hit: Hit | None = None
     idle_after: int = 0
     saving: int = 0
+    scalar_copy: bool = False  # the copy inside this sync is of a 0-d value, e.g. x[idx] = 1.0
 
     @property
     def op(self) -> str | None:
@@ -69,7 +74,13 @@ def _events(raw) -> tuple[list[_Ev], list[tuple[int, int]], dict[int, str]]:
             if "memcpy" in kind or e.name().startswith("Memcpy"):
                 memcpy_by_corr[e.correlation_id()] = e.name()
             continue
-        cpu.append(_Ev(e.name(), kind, e.start_thread_id(), t0, t1, e.correlation_id()))
+        shape0 = None
+        if e.name() in _COPY_OPS:
+            try:
+                shape0 = list(e.shapes()[0])
+            except Exception:
+                pass
+        cpu.append(_Ev(e.name(), kind, e.start_thread_id(), t0, t1, e.correlation_id(), shape0))
     return cpu, gpu, memcpy_by_corr
 
 
@@ -131,7 +142,8 @@ def _instances(cpu: list[_Ev], memcpy_by_corr: dict[int, str]) -> list[Instance]
                     cur.wait += e.t1 - e.t0
                     cur.calls.append(e.name)
                     continue
-                cur = Instance(tid, e.t0, e.t1, e.t1 - e.t0, [e.name], [s.name for s in stack])
+                cur = Instance(tid, e.t0, e.t1, e.t1 - e.t0, [e.name], [s.name for s in stack],
+                               scalar_copy=any(s.name in _COPY_OPS and s.shape0 == [] for s in stack))
                 if top is not None:
                     i = bisect.bisect_left(copy_t0, top.t0)
                     while i < len(copies) and copies[i].t0 < top.t1:
@@ -168,6 +180,16 @@ def _match(insts: list[Instance], hits: list[Hit]) -> list[Hit]:
     return lost
 
 
+def _site(sites: dict, key: tuple, info, user, lib, op) -> Site:
+    s = sites.get(key)
+    if s is None:
+        s = sites[key] = Site(kind=info.kind, title=info.title, why=info.why, fix=info.fix, level=info.level,
+                              user=user, lib=lib, op=op)
+    elif s.kind in _GENERIC and info.kind not in _GENERIC:
+        s.kind, s.title, s.why, s.fix, s.level = info.kind, info.title, info.why, info.fix, info.level
+    return s
+
+
 def analyze(cap: Capture) -> Report:
     rep = Report(device=cap.device, warmup=cap.warmup, steps_seen=cap.steps_seen)
     if len(cap.step_ns) < 2:
@@ -199,25 +221,19 @@ def analyze(cap: Capture) -> Report:
     sites: dict[tuple, Site] = {}
     for inst in insts:
         h = inst.hit
-        info = classify(inst.op, inst.chain, inst.memcpy, h, inst.calls)
+        info = classify(inst.op, inst.chain, inst.memcpy, h, inst.calls, scalar_copy=inst.scalar_copy)
         user = h.user if h else None
-        key = (user.file, user.line) if user else ("?", inst.op or inst.calls[0])
-        key = key + (info.kind,)
-        s = sites.get(key)
-        if s is None:
-            s = sites[key] = Site(kind=info.kind, title=info.title, why=info.why, fix=info.fix, level=info.level,
-                                  user=user, lib=h.lib if h else None, op=inst.op)
+        # one line usually holds one pattern; torch.tensor([a, b]) of GPU scalars is several reads and a copy
+        key = (user.file, user.line) if user else ("?", inst.op or inst.calls[0], info.kind)
+        s = _site(sites, key, info, user, h.lib if h else None, inst.op)
         s.count += 1
         s.wait_ns += inst.wait
         s.idle_ns += inst.idle_after
         s.saving_ns += inst.saving
     for h in lost:  # a warning we could not tie to the trace: still worth listing
         info = classify(None, [], [], h, [])
-        key = ((h.user.file, h.user.line) if h.user else ("?", "?")) + (info.kind,)
-        s = sites.get(key)
-        if s is None:
-            s = sites[key] = Site(kind=info.kind, title=info.title, why=info.why, fix=info.fix, level=info.level,
-                                  user=h.user, lib=h.lib, op=None)
+        key = (h.user.file, h.user.line) if h.user else ("?", "?", info.kind)
+        s = _site(sites, key, info, h.user, h.lib, None)
         s.count += 1
     rep.sites = sorted(sites.values(), key=lambda s: (-s.saving_ns, -s.count))
     for s in rep.sites:

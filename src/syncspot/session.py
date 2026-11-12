@@ -113,7 +113,7 @@ class Session:
         self.cap.device = torch.cuda.get_device_name()
         from torch.profiler import ProfilerActivity, profile
 
-        self._prof = profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA])
+        self._prof = profile(activities=[ProfilerActivity.CPU, ProfilerActivity.CUDA], record_shapes=True)
         self._prof.__enter__()
         self._install()
         self._measuring = True
