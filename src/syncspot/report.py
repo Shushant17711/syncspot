@@ -79,6 +79,9 @@ class Report:
     step_ms: float = 0.0
     gpu_busy: float = 0.0
     idle_ms: float = 0.0
+    plain_ms: float = 0.0  # ms/step without the profiler (0: not timed)
+    plain_steps: int = 0
+    plain_s: float = 0.0
     sites: list[Site] = field(default_factory=list)
     note: str = ""
     previous: dict | None = None  # summary of the last run of the same script, if any
@@ -98,7 +101,8 @@ class Report:
     def summary(self) -> dict:
         return {"step_ms": round(self.step_ms, 3),
                 "gpu_busy": round(self.gpu_busy, 4), "syncs_per_step": round(self.syncs_per_step, 2),
-                "saving_ms": round(self.saving_ms, 3), "steps": self.steps}
+                "saving_ms": round(self.saving_ms, 3), "steps": self.steps,
+                "plain_ms": round(self.plain_ms, 3), "plain_steps": self.plain_steps}
 
     def to_dict(self) -> dict:
         return {"device": self.device, "warmup": self.warmup, **self.summary(),
@@ -112,11 +116,20 @@ class Report:
             return f"syncspot: {self.note}"
         L = [f"syncspot: measured {self.steps} steps on {self.device} (after {self.warmup} warm-up steps)",
              f"  step time {self.step_ms:.1f} ms on average, GPU busy {self.gpu_busy:.0%} of the time"]
+        if self.plain_ms:
+            L.append(f"  without the profiler: {self.plain_ms:.1f} ms/step over {self.plain_steps} steps "
+                     f"(the profiler made steps {self.step_ms / self.plain_ms - 1:+.0%} slower)")
+            if self.plain_s < 0.9:
+                L.append(f"  (the script ended after {self.plain_s * 1000:.0f} ms of plain timing; changes under "
+                         "about 20% can be noise, let it run longer for a steadier number)")
         if self.previous:
             p = self.previous
-            d = (self.step_ms - p["step_ms"]) / p["step_ms"]
-            L.append(f"  last run of this script: {p['step_ms']:.1f} ms/step, {p['syncs_per_step']:.1f} syncs/step "
-                     f"-> now {self.step_ms:.1f} ms/step ({d:+.0%}), {self.syncs_per_step:.1f} syncs/step")
+            key = "plain_ms" if self.plain_ms and p.get("plain_ms") else "step_ms"
+            was, now = p[key], getattr(self, key)
+            how = "without the profiler" if key == "plain_ms" else "profiled"
+            L.append(f"  last run of this script: {was:.1f} ms/step, {p['syncs_per_step']:.1f} syncs/step "
+                     f"-> now {now:.1f} ms/step ({(now - was) / was:+.1%}, {how}), "
+                     f"{self.syncs_per_step:.1f} syncs/step")
         if not self.sites:
             L.append("  no GPU->CPU syncs in the measured steps")
             if self.gpu_busy < 0.8:

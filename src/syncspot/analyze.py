@@ -191,7 +191,8 @@ def _site(sites: dict, key: tuple, info, user, lib, op) -> Site:
 
 
 def analyze(cap: Capture) -> Report:
-    rep = Report(device=cap.device, warmup=cap.warmup, steps_seen=cap.steps_seen)
+    rep = Report(device=cap.device, warmup=cap.warmup, steps_seen=cap.steps_seen,
+                 plain_ms=cap.plain_ms, plain_steps=cap.plain_steps, plain_s=cap.plain_s)
     if len(cap.step_ns) < 2:
         rep.note = (f"only {cap.steps_seen} step(s) ran, fewer than the {cap.warmup} warm-up steps, so nothing was "
                     "measured. Use --warmup 0, or call watch().step() in loops without a torch optimizer.")

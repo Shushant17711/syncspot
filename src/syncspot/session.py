@@ -41,11 +41,23 @@ class Capture:
     device: str = ""
     warmup: int = 0
     steps_seen: int = 0
+    plain_ms: float = 0.0  # ms/step timed after profiling, with no profiler or hooks (0: not timed)
+    plain_steps: int = 0
+    plain_s: float = 0.0  # length of the plain timing window
+
+
+PLAIN_SKIP = 2  # steps after the profiler stops that are not timed (profiler teardown, re-warm)
+PLAIN_MIN_S = 1.0  # time at least this long so short steps still give a steady average
+PLAIN_MAX_STEPS = 2000
 
 
 class Session:
-    def __init__(self, warmup: int = 3, steps: int = 10, stop_at_limit: bool = False, auto_steps: bool = True):
+    def __init__(self, warmup: int = 3, steps: int = 10, stop_at_limit: bool = False, auto_steps: bool = True,
+                 plain_steps: int = 0):
         self.warmup = warmup
+        self.plain_steps = plain_steps
+        self._plain_n = -1  # -1: not in the plain timing phase
+        self._plain_t0 = 0.0
         self.steps = steps
         self.stop_at_limit = stop_at_limit
         self.auto_steps = auto_steps
@@ -83,6 +95,8 @@ class Session:
             self._handle = None
         if self._measuring:
             self._end()
+        if self._plain_n >= 0:  # script ended during plain timing: keep what was timed
+            self._finish_plain()
         if self.report is None:
             from .analyze import analyze
 
@@ -94,6 +108,18 @@ class Session:
         self._on_step()
 
     def _on_step(self):
+        if self._plain_n >= 0:
+            self._plain_n += 1
+            if self._plain_n == PLAIN_SKIP:
+                torch.cuda.synchronize()
+                self._plain_t0 = time.perf_counter()
+            elif self._plain_n >= PLAIN_SKIP + self.plain_steps and (
+                    time.perf_counter() - self._plain_t0 >= PLAIN_MIN_S
+                    or self._plain_n >= PLAIN_SKIP + PLAIN_MAX_STEPS):
+                self._finish_plain()
+                if self.stop_at_limit:
+                    raise _Done()
+            return
         if self._finished:
             return
         self._n += 1
@@ -105,8 +131,20 @@ class Session:
         self.cap.step_ns.append(time.time_ns())
         if len(self.cap.step_ns) - 1 >= self.steps:
             self._end(complete=True)
+            if self.plain_steps > 0:
+                self._plain_n = 0
+                return
             if self.stop_at_limit:
                 raise _Done()
+
+    def _finish_plain(self):
+        timed = self._plain_n - PLAIN_SKIP
+        if timed > 0:
+            torch.cuda.synchronize()
+            self.cap.plain_ms = (time.perf_counter() - self._plain_t0) * 1000 / timed
+            self.cap.plain_steps = timed
+            self.cap.plain_s = time.perf_counter() - self._plain_t0
+        self._plain_n = -1
 
     def _begin(self):
         torch.cuda.synchronize()

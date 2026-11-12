@@ -4,6 +4,7 @@ syncspot must name the right kind at the right line, and must stay quiet on the
 sync-free rewrites. Needs a CUDA GPU; skipped otherwise."""
 
 import inspect
+import json
 import warnings
 
 import pytest
@@ -336,3 +337,40 @@ def test_warnings_state_restored():
     assert warnings.showwarning is before[0]
     assert warnings.filters == before[1]
     assert torch.cuda.get_sync_debug_mode() == 0
+
+
+# ---- plain timing after the profiled steps --------------------------------------------------
+
+def test_plain_timing_after_profile():
+    s = syncspot.Session(warmup=1, steps=3, plain_steps=5)
+    s.start()
+    x = torch.randn(1000, device=D)
+    for _ in range(1 + 3 + 2 + 5):
+        _busy()
+        x.sum().item()
+        s.step()
+    rep = s.stop()
+    assert rep.steps == 3
+    assert rep.plain_steps == 5 and rep.plain_ms > 0
+    assert "without the profiler" in str(rep)
+    assert json.loads(rep.to_json())["plain_ms"] > 0
+    assert torch.cuda.get_sync_debug_mode() == 0
+
+
+def test_plain_timing_cut_short_is_kept():
+    s = syncspot.Session(warmup=0, steps=2, plain_steps=50)
+    s.start()
+    for _ in range(2 + 2 + 3):
+        _busy()
+        s.step()
+    rep = s.stop()
+    assert rep.plain_steps == 3 and rep.plain_ms > 0
+    assert "ended after" in str(rep)
+
+
+def test_no_plain_timing_by_default():
+    with syncspot.watch() as w:
+        for _ in range(3):
+            _busy()
+            w.step()
+    assert w.report.plain_ms == 0 and "without the profiler" not in str(w.report)

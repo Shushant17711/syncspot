@@ -10,17 +10,19 @@ import sys
 
 from .session import Session, _Done
 
-USAGE = """syncspot run [--warmup N] [--steps N] [--keep-going] [--json FILE] (script.py | -m module) [args...]
+USAGE = """syncspot run [--warmup N] [--steps N] [--plain-steps N] [--keep-going] [--json FILE] (script.py | -m module) [args...]
 
 Runs your training script, skips N warm-up optimizer steps (default 3), measures the next
-N steps (default 10) with the PyTorch profiler, prints every line that made the GPU wait
-for Python, and stops the script. Exit code: 0 no syncs worth fixing, 1 syncs found."""
+N steps (default 10) with the PyTorch profiler, then times at least N more steps (--plain-steps,
+default 20, and at least 1 s) without it, prints every line that made the GPU wait for Python, and stops
+the script. Edit the script and run again to see the measured change in step time. Exit code: 0 no syncs worth fixing, 1 syncs found."""
 
 
 def _parse(argv: list[str]):
     ap = argparse.ArgumentParser(prog="syncspot run", usage=USAGE)
     ap.add_argument("--warmup", type=int, default=3)
     ap.add_argument("--steps", type=int, default=10)
+    ap.add_argument("--plain-steps", type=int, default=20, help="minimum steps timed without the profiler (0: skip)")
     ap.add_argument("--keep-going", action="store_true", help="let the script keep running after the report")
     ap.add_argument("--json", metavar="FILE", help="also write the report as JSON ('-' for stdout only JSON)")
     ap.add_argument("-m", dest="module", action="store_true", help="run a module, like python -m")
@@ -61,7 +63,8 @@ def _remember(target: str, summary: dict) -> None:
 
 def run(argv: list[str]) -> int:
     a = _parse(argv)
-    s = Session(warmup=a.warmup, steps=a.steps, stop_at_limit=not a.keep_going, auto_steps=True)
+    s = Session(warmup=a.warmup, steps=a.steps, stop_at_limit=not a.keep_going, auto_steps=True,
+                plain_steps=a.plain_steps)
     old_argv = sys.argv[:]
     sys.argv = [a.target, *a.args]
     if not a.module:
