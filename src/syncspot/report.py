@@ -118,7 +118,7 @@ class Report:
              f"  step time {self.step_ms:.1f} ms on average, GPU busy {self.gpu_busy:.0%} of the time"]
         if self.plain_ms:
             L.append(f"  without the profiler: {self.plain_ms:.1f} ms/step over {self.plain_steps} steps "
-                     f"(the profiler made steps {self.step_ms / self.plain_ms - 1:+.0%} slower)")
+                     f"(profiled steps took {self.step_ms / self.plain_ms - 1:+.0%})")
             if self.plain_s < 0.9:
                 L.append(f"  (the script ended after {self.plain_s * 1000:.0f} ms of plain timing; changes under "
                          "about 20% can be noise, let it run longer for a steadier number)")
