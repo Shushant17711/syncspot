@@ -62,7 +62,8 @@ def classify(op, chain, memcpy, hit, calls) -> Info:
         if _has(chain, "aten::index_put_", "aten::index_put", "aten::_index_put_impl_"):
             return Info("mask-assign", "assigning through a boolean mask: x[mask] = v",
                         f"the mask is turned into a list of indices first, whose length lives on the GPU, so {_WAIT}.",
-                        "x.masked_fill_(mask, v), or x = torch.where(mask, v, x)")
+                        "x.masked_fill_(mask, v), or x = torch.where(mask, v, x). "
+                        "Assigning a plain Python number (x[mask] = 0.0) does not sync")
         if _has(chain, "aten::index", "aten::masked_select"):
             return Info("mask-index", "selecting with a boolean mask: x[mask]",
                         f"the result size depends on how many entries are True, and only the GPU knows, so {_WAIT}.",
@@ -95,7 +96,9 @@ def classify(op, chain, memcpy, hit, calls) -> Info:
                         f"torch.tensor(..., device='cuda') copies from normal CPU memory and waits for the copy, so {_WAIT}.",
                         "create it once before the loop, or build it on the GPU (torch.full, torch.arange, torch.stack "
                         "of GPU tensors)")
-        if _has(chain, "aten::index", "aten::index_put_", "aten::index_put", "aten::_index_put_impl_"):
+        explicit_copy = re.search(r"\.(to|cuda|copy_)\(", code)
+        if _has(chain, "aten::index", "aten::index_put_", "aten::index_put", "aten::_index_put_impl_") or (
+                not explicit_copy and "[" in code):  # the index is copied before aten::index starts
             return Info("cpu-index", "indexing with a Python list, tuple or CPU tensor",
                         f"the index is copied to the GPU first, and that copy waits, so {_WAIT}.",
                         "make the index a GPU tensor once, before the loop: idx = torch.tensor([...], device='cuda')")
@@ -112,7 +115,7 @@ def classify(op, chain, memcpy, hit, calls) -> Info:
                     "keep the decision on the GPU (torch.where, multiply by a mask), or check it every N steps")
     if _has(chain, "aten::item", "aten::_local_scalar_dense"):
         if ".item()" in code:
-            if re.search(r"\+=|append\(|\bsum\(", code):
+            if re.search(r"\+=|append\(|(?<![.\w])sum\(", code):
                 return Info("item", ".item() to accumulate a value",
                             f".item() copies one number to the CPU, so {_WAIT}.",
                             "accumulate on the GPU (total += loss.detach()) and call .item() once, when you log")

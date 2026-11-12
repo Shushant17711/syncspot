@@ -36,6 +36,7 @@ class Hit:
 class Capture:
     hits: list[Hit] = field(default_factory=list)
     step_ns: list[int] = field(default_factory=list)  # step boundaries, first is the start of the window
+    end_ns: int = 0  # when the GPU finished the measured steps (0: not known, use step_ns[-1])
     events: list = field(default_factory=list)
     device: str = ""
     warmup: int = 0
@@ -103,7 +104,7 @@ class Session:
             return
         self.cap.step_ns.append(time.time_ns())
         if len(self.cap.step_ns) - 1 >= self.steps:
-            self._end()
+            self._end(complete=True)
             if self.stop_at_limit:
                 raise _Done()
 
@@ -118,11 +119,15 @@ class Session:
         self._measuring = True
         self.cap.step_ns.append(time.time_ns())
 
-    def _end(self):
+    def _end(self, complete: bool = False):
+        """complete: the last step boundary closes a full step, so the GPU work still queued
+        belongs to the measured steps and the window ends when the GPU finishes it."""
         self._measuring = False
         self._finished = True
         self._uninstall()
         torch.cuda.synchronize()
+        if self.cap.step_ns:
+            self.cap.end_ns = time.time_ns() if complete else self.cap.step_ns[-1]
         self._prof.__exit__(None, None, None)
         self.cap.events = list(self._prof.profiler.kineto_results.events())
         self._prof = None
@@ -146,7 +151,7 @@ class Session:
         for obj, name, orig in reversed(self._patched):
             setattr(obj, name, orig)
         self._patched.clear()
-        if warnings.showwarning is self._showwarning:
+        if warnings.showwarning == self._showwarning:  # bound methods: == not is
             warnings.showwarning = self._old_showwarning
         if self._old_filters is not None:
             warnings.filters[:] = self._old_filters
@@ -210,7 +215,10 @@ class watch:
         return self
 
     def __exit__(self, *exc):
-        if self.session._measuring:
+        # no step boundaries inside the block: measure the whole block as one step.
+        # Otherwise work after the last step() is a partial step and is left out.
+        if self.session._measuring and len(self.session.cap.step_ns) == 1:
             self.session.cap.step_ns.append(time.time_ns())
+            self.session._end(complete=True)
         self.report = self.session.stop()
         return False

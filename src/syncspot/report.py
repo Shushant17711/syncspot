@@ -65,9 +65,9 @@ class Site:
 def _times(x: float) -> str:
     if abs(x - round(x)) < 0.05:
         return f"{round(x)}x per step"
-    if x < 1:
-        return f"once every {1 / x:.0f} steps" if x > 0 else "0x"
-    return f"{x:.1f}x per step"
+    if 0 < x < 1 and round(1 / x) >= 2 and abs(1 / x - round(1 / x)) < 0.1:
+        return f"once every {round(1 / x)} steps"
+    return f"{x:.2g}x per step" if x < 1 else f"{x:.1f}x per step"
 
 
 @dataclass
@@ -77,7 +77,6 @@ class Report:
     steps_seen: int = 0
     steps: int = 0
     step_ms: float = 0.0
-    step_ms_sd: float = 0.0
     gpu_busy: float = 0.0
     idle_ms: float = 0.0
     sites: list[Site] = field(default_factory=list)
@@ -97,7 +96,7 @@ class Report:
         return [s for s in self.sites if not s.minor and s.level != "expected"]
 
     def summary(self) -> dict:
-        return {"step_ms": round(self.step_ms, 3), "step_ms_sd": round(self.step_ms_sd, 3),
+        return {"step_ms": round(self.step_ms, 3),
                 "gpu_busy": round(self.gpu_busy, 4), "syncs_per_step": round(self.syncs_per_step, 2),
                 "saving_ms": round(self.saving_ms, 3), "steps": self.steps}
 
@@ -112,7 +111,7 @@ class Report:
         if not self.steps:
             return f"syncspot: {self.note}"
         L = [f"syncspot: measured {self.steps} steps on {self.device} (after {self.warmup} warm-up steps)",
-             f"  step time {self.step_ms:.1f} ms (±{self.step_ms_sd:.1f}), GPU busy {self.gpu_busy:.0%} of the time"]
+             f"  step time {self.step_ms:.1f} ms on average, GPU busy {self.gpu_busy:.0%} of the time"]
         if self.previous:
             p = self.previous
             d = (self.step_ms - p["step_ms"]) / p["step_ms"]

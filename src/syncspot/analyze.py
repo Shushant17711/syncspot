@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import bisect
-import statistics
 from dataclasses import dataclass, field
 
 import torch
@@ -175,15 +174,16 @@ def analyze(cap: Capture) -> Report:
         rep.note = (f"only {cap.steps_seen} step(s) ran, fewer than the {cap.warmup} warm-up steps, so nothing was "
                     "measured. Use --warmup 0, or call watch().step() in loops without a torch optimizer.")
         return rep
+    # Step boundaries are CPU times. Python usually runs ahead of the GPU, so single step lengths
+    # mostly show where Python waited; only the whole window (start to GPU finished) is a real time.
     lo, hi = cap.step_ns[0], cap.step_ns[-1]
-    durs = [b - a for a, b in zip(cap.step_ns, cap.step_ns[1:])]
-    rep.steps = len(durs)
-    rep.step_ms = statistics.mean(durs) / 1e6
-    rep.step_ms_sd = (statistics.stdev(durs) / 1e6) if len(durs) > 1 else 0.0
+    end = max(hi, cap.end_ns or hi)
+    rep.steps = len(cap.step_ns) - 1
+    rep.step_ms = (end - lo) / rep.steps / 1e6
 
     cpu, gpu, memcpy_by_corr = _events(cap.events)
     busy = _Busy(_merge(gpu))
-    rep.gpu_busy = busy.busy(lo, hi) / max(1, hi - lo)
+    rep.gpu_busy = busy.busy(lo, end) / max(1, end - lo)
 
     insts = [i for i in _instances(cpu, memcpy_by_corr) if lo <= i.t0 <= hi]
     hits = [h for h in cap.hits if lo <= h.t_ns <= hi + 5_000_000]
@@ -191,8 +191,8 @@ def analyze(cap: Capture) -> Report:
     insts = [i for i in insts if i.hit is not None or i.wait >= NOISE_NS]
 
     for k, inst in enumerate(insts):
-        nxt = insts[k + 1].t0 if k + 1 < len(insts) else hi
-        nxt = max(inst.t1, min(nxt, hi))
+        nxt = insts[k + 1].t0 if k + 1 < len(insts) else end
+        nxt = max(inst.t1, min(nxt, end))
         inst.idle_after = busy.idle(inst.t1, nxt)
         inst.saving = min(inst.wait, inst.idle_after)
 

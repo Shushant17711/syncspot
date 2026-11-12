@@ -31,7 +31,7 @@ def _parse(argv: list[str]):
 
 def _history_file(target: str) -> tuple[str, str]:
     base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-    return os.path.join(base, "syncspot", "last.json"), os.path.abspath(target)
+    return os.path.join(base, "syncspot", "last.json"), target
 
 
 def _previous(target: str):
@@ -85,8 +85,9 @@ def run(argv: list[str]) -> int:
     if os.environ.get("RANK", "0") != "0":  # under torchrun every rank sees the same code
         return 0
     if rep.steps:
-        rep.previous = _previous(a.target)
-        _remember(a.target, rep.summary())
+        run_key = " ".join([os.path.abspath(a.target) if not a.module else a.target, *a.args])
+        rep.previous = _previous(run_key)
+        _remember(run_key, rep.summary())
     if a.json == "-":
         print(rep.to_json())
     else:
