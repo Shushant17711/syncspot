@@ -39,8 +39,10 @@ syncspot compare: 5 alternating runs each, no profiler
 
 ## Install
 
+You need Python 3.10+, PyTorch 2.1+ and a CUDA GPU. It installs from GitHub:
+
 ```bash
-pip install syncspot          # Python 3.10+, PyTorch 2.1+, a CUDA GPU
+pip install git+https://github.com/Shushant17711/syncspot
 ```
 
 From a clone, for development:
